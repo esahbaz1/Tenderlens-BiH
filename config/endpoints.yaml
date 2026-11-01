@@ -1,0 +1,62 @@
+# Konfiguracija preuzimanja podataka sa e-Nabavke BiH OpenAPI.
+# Specifikacija: https://open.ejn.gov.ba/docs/v1/swagger.json (OData: $skip, $top, $filter, $orderby)
+# Server vraća najviše 50 zapisa po zahtjevu. Podjela posla: --filter "Id ge X and Id lt Y" --tag <oznaka>
+
+base_url: "https://open.ejn.gov.ba"
+
+request:
+  timeout: 60
+  sleep_between_requests: 0.5
+  max_retries: 5
+  headers: {}
+
+pagination:
+  mode: offset          # OData: $skip = broj već primljenih zapisa, $top = tražena veličina
+  page_param: "$skip"
+  size_param: "$top"
+  first_page: 1
+  page_size: 50
+  list_keys: [value, items, data, results]
+
+endpoints:
+  - name: Procedures
+    path: "/Procedures"
+    id_field: "Id"
+    params: {"$orderby": "Id"}   # stabilan redoslijed za $skip paginaciju
+    date_field: "Announced"      # NAPOMENA: prazno u ~49% zapisa, za podjelu koristi --filter po Id-u
+  - name: Awards
+    path: "/Awards"
+    id_field: "Id"
+    params: {"$orderby": "Id"}   # stabilan redoslijed za $skip paginaciju
+  - name: Lots
+    path: "/Lots"
+    id_field: "Id"
+    params: {"$orderby": "Id"}   # stabilan redoslijed za $skip paginaciju
+  - name: LotContracts
+    path: "/LotContracts"
+    id_field: "Id"
+    params: {"$orderby": "Id"}   # stabilan redoslijed za $skip paginaciju
+  - name: Suppliers
+    path: "/Suppliers"
+    id_field: "Id"
+    params: {"$orderby": "Id"}   # stabilan redoslijed za $skip paginaciju
+  - name: ContractingAuthorities
+    path: "/ContractingAuthorities"
+    id_field: "Id"
+    params: {"$orderby": "Id"}   # stabilan redoslijed za $skip paginaciju
+  - name: SupplierGroups
+    path: "/SupplierGroups"
+    id_field: "Id"
+    params: {"$orderby": "Id"}   # stabilan redoslijed za $skip paginaciju
+  - name: SupplierGroupSupplierLinks
+    path: "/SupplierGroupSupplierLinks"
+    id_field: "Id"
+    params: {"$orderby": "Id"}   # stabilan redoslijed za $skip paginaciju
+  - name: SupplierGroupUnregisteredSupplierLinks
+    path: "/SupplierGroupUnregisteredSupplierLinks"
+    id_field: "Id"
+    params: {"$orderby": "Id"}
+  - name: UnregisteredSuppliers
+    path: "/UnregisteredSuppliers"
+    id_field: "Id"
+    params: {"$orderby": "Id"}
