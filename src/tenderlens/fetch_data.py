@@ -1,11 +1,12 @@
-#!/usr/bin/env python3
-
 from __future__ import annotations
 
 import argparse
-import hashlib
+import gzip
 import json
 import logging
+import os
+import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -14,7 +15,7 @@ import requests
 import yaml
 
 log = logging.getLogger("fetch")
-
+PART_RE = re.compile(r"part-(\d+)_(\d+)_(\d+)_(\d+)\.jsonl\.gz$")  
 
 
 def load_config(path: str) -> dict:
@@ -24,9 +25,7 @@ def load_config(path: str) -> dict:
 
 def build_session(cfg: dict) -> requests.Session:
     s = requests.Session()
-    s.headers.update(
-        {"Accept": "application/json", "User-Agent": "TenderLens-BiH student research project"}
-    )
+    s.headers.update({"Accept": "application/json", "User-Agent": "TenderLens-BiH student research project"})
     s.headers.update(cfg.get("request", {}).get("headers") or {})
     return s
 
@@ -45,7 +44,7 @@ def get_json(session: requests.Session, url: str, params: dict, req_cfg: dict):
                 continue
             if r.status_code >= 500:
                 raise requests.HTTPError(f"{r.status_code} server error", response=r)
-            r.raise_for_status()  # ostali 4xx -> odmah greška (loš parametar, auth...)
+            r.raise_for_status()
             return r.json()
         except (requests.ConnectionError, requests.Timeout) as exc:
             err = exc
@@ -59,8 +58,7 @@ def get_json(session: requests.Session, url: str, params: dict, req_cfg: dict):
     raise RuntimeError(f"Neuspjelo nakon {retries} pokušaja: {url} {params}")
 
 
-def odata_date_filter(field: str | None, date_from: str | None, date_to: str | None) -> str | None:
-    """OData $filter po datumu: od (uključivo) do (isključivo), npr. 2023-01-01 .. 2024-01-01."""
+def odata_date_filter(field, date_from, date_to):
     if not field or not (date_from or date_to):
         return None
     parts = []
@@ -71,163 +69,229 @@ def odata_date_filter(field: str | None, date_from: str | None, date_to: str | N
     return " and ".join(parts)
 
 
-def extract_records(payload, list_keys: list[str]) -> list:
+def extract_records(payload, list_keys):
     if isinstance(payload, list):
         return payload
     if isinstance(payload, dict):
         for k in list_keys:
             if isinstance(payload.get(k), list):
                 return payload[k]
-        for v in payload.values():  # rezervno: prva lista u odgovoru
+        for v in payload.values():
             if isinstance(v, list):
                 return v
     return []
 
 
-def record_key(rec: dict, id_field: str | None) -> str:
-    if id_field and isinstance(rec, dict) and rec.get(id_field) is not None:
-        return str(rec[id_field])
-    blob = json.dumps(rec, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return "h:" + hashlib.sha1(blob).hexdigest()
+class Api:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.base = cfg["base_url"].rstrip("/")
+        self.req = cfg.get("request", {})
+        self.session = build_session(cfg)
 
+    def get(self, path: str, params: dict):
+        r = get_json(self.session, self.base + path, params, self.req)
+        time.sleep(self.req.get("sleep_between_requests", 0))
+        return r
 
-def load_existing_keys(path: Path, id_field: str | None) -> set[str]:
-    keys: set[str] = set()
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    keys.add(record_key(json.loads(line), id_field))
-                except json.JSONDecodeError:
-                    continue  # nedovršen zadnji red nakon prekida
-    return keys
+    def count(self, entity: str, flt: str | None = None):
+        p = {"$top": 1, "$count": "true"}
+        if flt:
+            p["$filter"] = flt
+        return self.get(f"/{entity}", p).get("@odata.count")
 
+    def max_id(self, entity: str) -> int:
+        return int(self.get(f"/{entity}", {"$top": 1, "$orderby": "Id desc"})["value"][0]["Id"])
 
-# ------------------------------------------------------------ glavna logika
-def fetch_endpoint(cfg, ep, out_dir: Path, tag, max_pages, date_from, date_to, extra_filter=None) -> int:
-    pg = cfg["pagination"]
-    req = cfg.get("request", {})
-    session = build_session(cfg)
-
-    suffix = f"_{tag}" if tag else ""
-    data_path = out_dir / "raw" / ep["name"] / f"{ep['name']}{suffix}.jsonl"
-    state_path = out_dir / "raw" / "_state" / f"{ep['name']}{suffix}.json"
-    data_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-
-    state = {"next_page": pg.get("first_page", 1), "done": False, "total": 0, "offset": 0}
-    if state_path.exists():
-        state.update(json.loads(state_path.read_text()))
-        if state["done"]:
-            log.info("%s%s je već završen (obrišite state fajl za ponovno preuzimanje)", ep["name"], suffix)
-            return state["total"]
-        log.info("Nastavljam od stranice %s", state["next_page"])
-
-    seen = load_existing_keys(data_path, ep.get("id_field"))
-    url = cfg["base_url"].rstrip("/") + ep["path"]
-    page = state["next_page"]
-    pages_done = 0
-    empty_dup_pages = 0
-
-    with open(data_path, "a", encoding="utf-8") as out:
-        while True:
-            params = dict(ep.get("params") or {})
-            if pg.get("mode") == "offset":
-                # OData: $skip = broj već primljenih zapisa (server može vratiti manje od $top)
-                params[pg["page_param"]] = state["offset"]
+    def find_threshold(self, entity: str, wrong_cond: str, tol: int = 200) -> int:
+        """Najmanji X takav da je broj 'pogrešnih' zapisa s Id >= X najviše tol."""
+        lo, hi = 1, self.max_id(entity)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self.count(entity, f"Id ge {mid} and {wrong_cond}") <= tol:
+                hi = mid
             else:
-                params[pg["page_param"]] = page
-            params[pg["size_param"]] = pg["page_size"]
-            if date_from and ep.get("date_param_from"):
-                params[ep["date_param_from"]] = date_from
-            if date_to and ep.get("date_param_to"):
-                params[ep["date_param_to"]] = date_to
-            flt = odata_date_filter(ep.get("date_field"), date_from, date_to)
-            if extra_filter:
-                flt = f"({flt}) and ({extra_filter})" if flt else extra_filter
-            if flt:
-                params["$filter"] = f"({params['$filter']}) and {flt}" if params.get("$filter") else flt
+                lo = mid + 1
+        return lo
 
-            payload = get_json(session, url, params, req)
-            records = extract_records(payload, pg.get("list_keys", []))
-            if not records:
-                state["done"] = True
-                log.info("Prazna stranica %s -> kraj.", page)
+
+class Store:
+
+    def __init__(self, out_dir, hf_repo: str | None = None):
+        self.out = Path(out_dir)
+        self.tmp = self.out / "tmp"
+        self.tmp.mkdir(parents=True, exist_ok=True)
+        self.hf_repo = hf_repo
+        self.api = None
+        if hf_repo:
+            from huggingface_hub import HfApi
+            self.api = HfApi(token=os.environ.get("HF_TOKEN"))
+            self.api.create_repo(hf_repo, repo_type="dataset", private=True, exist_ok=True)
+
+    def list(self, prefix: str) -> list[str]:
+        if self.api:
+            return [f for f in self.api.list_repo_files(self.hf_repo, repo_type="dataset") if f.startswith(prefix)]
+        base = self.out / "store"
+        if not base.exists():
+            return []
+        rel = (p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file())
+        return [f for f in rel if f.startswith(prefix)]
+
+    def put(self, local: Path, remote: str):
+        local = Path(local)
+        if self.api:
+            for attempt in range(1, 9):
+                try:
+                    self.api.upload_file(path_or_fileobj=str(local), path_in_repo=remote,
+                                         repo_id=self.hf_repo, repo_type="dataset",
+                                         commit_message=f"add {remote}")
+                    break
+                except Exception as e:
+                    wait = min(90, 10 * attempt)
+                    log.warning("upload %s nije uspio (%s: %s), ponovo za %ss",
+                                remote, type(e).__name__, str(e)[:100], wait)
+                    time.sleep(wait)
+            else:
+                raise RuntimeError(f"upload nije uspio: {remote}")
+            local.unlink(missing_ok=True)
+        else:
+            dest = self.out / "store" / remote
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(local), dest)
+
+
+def fetch_endpoint(api: Api, ep: dict, store: Store, flt: str | None = None, tag: str = "",
+                   shard_records: int = 25_000, max_pages: int = 0,
+                   date_from: str | None = None, date_to: str | None = None) -> bool:
+    """Vraća True ako je tabela kompletna. Nastavlja od zadnjeg shard-a u pohrani."""
+    pg = api.cfg.get("pagination", {})
+    page_size = pg.get("page_size", 50)
+    idf = ep.get("id_field", "Id")
+    name = ep["name"] + (f"_{tag}" if tag else "")
+    prefix = f"data/{name}/"
+
+    files = store.list(prefix)
+    if prefix + "_DONE.json" in files:
+        log.info("[%s] već završeno", name)
+        return True
+    last = n = got = 0
+    for f in files:
+        m = PART_RE.search(f)
+        if m:
+            n = max(n, int(m[1])); last = max(last, int(m[3])); got += int(m[4])
+
+    conds = []
+    d= odata_date_filter(ep.get("date_field"), date_from, date_to)
+    if d:
+        conds.append(d)
+    if flt:
+        conds.append(flt)
+    expected = api.count(ep["path"].lstrip("/"), " and ".join(f"({c})" for c in conds) or None)
+    log.info("[%s] očekivano %s | nastavlja od %s > %s (već %s)", name, f"{expected:,}" if expected else "?", idf, last, f"{got:,}")
+
+    state = {"buf": [], "n": n, "got": got}
+
+    def flush():
+        buf = state["buf"]
+        if not buf:
+            return
+        num = state["n"] + 1
+        fname = f"part-{num:05d}_{buf[0][idf]}_{buf[-1][idf]}_{len(buf)}.jsonl.gz"
+        local = store.tmp / f"{name}_{fname}"
+        with gzip.open(local, "wt", encoding="utf-8") as fh:
+            for r in buf:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        store.put(local, prefix + fname)
+        state["n"] = num
+        state["got"] += len(buf)
+        state["buf"] = []
+        log.info("[%s] shard %d poslan | %s/%s", name, num, f"{state['got']:,}", f"{expected:,}" if expected else "?")
+
+    pages = 0
+    try:
+        while True:
+            c = conds + [f"{idf} gt {last}"]
+            params = {"$filter": " and ".join(f"({x})" for x in c),
+                      "$orderby": f"{idf} asc", "$top": page_size}
+            recs = extract_records(api.get(ep["path"], params), pg.get("list_keys", []))
+            if not recs:
                 break
+            if idf not in recs[0]:
+                raise RuntimeError(f"{name}: zapis nema kolonu '{idf}', podesi id_field u configu")
+            new_last = int(recs[-1][idf])
+            if new_last <= last:
+                raise RuntimeError(f"{name}: paginacija ne napreduje (Id {new_last} <= {last})")
+            state["buf"] += recs
+            last = new_last
+            pages += 1
+            if len(state["buf"]) >= shard_records:
+                flush()
+            if max_pages and pages >= max_pages:
+                flush()
+                log.info("[%s] dostignut --max-pages=%d (probni uzorak)", name, max_pages)
+                return False
+    except BaseException:
+        try:
+            flush() 
+        except Exception as e:
+            log.error("flush nije uspio: %s", e)
+        raise
+    flush()
 
-            state["offset"] += len(records)
-            new = 0
-            for rec in records:
-                k = record_key(rec, ep.get("id_field"))
-                if k in seen:
-                    continue
-                seen.add(k)
-                out.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                new += 1
-            out.flush()
-
-            state["total"] += new
-            log.info("%s stranica %s: %d zapisa (%d novih), ukupno %d",
-                     ep["name"], page, len(records), new, state["total"])
-
-            # zaštita: API ignoriše page parametar i vraća uvijek istu stranicu
-            empty_dup_pages = empty_dup_pages + 1 if new == 0 else 0
-            if empty_dup_pages >= 2:
-                log.warning("2 uzastopne stranice bez novih zapisa - stajem (provjeri paginaciju!)")
-                state["done"] = True
-                break
-
-            page += 1
-            pages_done += 1
-            state["next_page"] = page
-            state_path.write_text(json.dumps(state))
-            if max_pages and pages_done >= max_pages:
-                log.info("Dostignut --max-pages=%d (probni uzorak).", max_pages)
-                break
-            time.sleep(req.get("sleep_between_requests", 0.5))
-
-    state_path.write_text(json.dumps(state))
-    log.info("GOTOVO %s%s: %d zapisa -> %s", ep["name"], suffix, state["total"], data_path)
-    return state["total"]
+    got = state["got"]
+    ok = expected is None or got >= expected * 0.995
+    if not ok:
+        log.error("[%s] !!! preuzeto %s od očekivanih %s, nije označeno gotovim", name, f"{got:,}", f"{expected:,}")
+        return False
+    done = store.tmp / f"done_{name}.json"
+    done.write_text(json.dumps({"expected": expected, "got": got, "filter": flt}))
+    store.put(done, prefix + "_DONE.json")
+    log.info("[%s] GOTOVO %s/%s", name, f"{got:,}", f"{expected:,}" if expected else "?")
+    return True
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--config", default="config/endpoints.yaml")
-    ap.add_argument("--endpoint", required=True, help="name iz config/endpoints.yaml ili 'all'")
-    ap.add_argument("--out-dir", required=True, help="npr. /content/drive/MyDrive/TenderLens/data")
-    ap.add_argument("--max-pages", type=int, default=0, help="0 = bez ograničenja (probni uzorak: 2)")
+    ap.add_argument("--endpoint", required=True, help="name, više njih odvojeno zarezom, ili 'all'")
+    ap.add_argument("--out-dir", required=True, help="lokalni radni folder, npr. /content/work")
+    ap.add_argument("--hf-repo", default=None, help="USER/repo (treba env HF_TOKEN); bez toga piše lokalno")
+    ap.add_argument("--filter", dest="odata_filter", help='OData $filter, npr. "Id ge 2229325"')
+    ap.add_argument("--tag", default="", help="sufiks (da više osoba ne piše u isti folder)")
     ap.add_argument("--date-from")
     ap.add_argument("--date-to")
-    ap.add_argument("--filter", dest="odata_filter",
-                    help='sirovi OData $filter, npr. "Id ge 1030000 and Id lt 1100000" (podjela po Id-u)')
-    ap.add_argument("--sleep", type=float, default=None,
-                    help="pauza između zahtjeva u sekundama (prepisuje config, npr. 0.1)")
-    ap.add_argument("--tag", default="", help="sufiks fajla, npr. 2023 (da više osoba ne piše u isti fajl)")
+    ap.add_argument("--shard-records", type=int, default=25_000)
+    ap.add_argument("--max-pages", type=int, default=0, help="0 = bez ograničenja (proba: 3)")
+    ap.add_argument("--sleep", type=float, default=None)
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
     (out_dir / "logs").mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        handlers=[logging.StreamHandler(), logging.FileHandler(out_dir / "logs" / "fetch.log", encoding="utf-8")],
-    )
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.StreamHandler(), logging.FileHandler(out_dir / "logs" / "fetch.log", encoding="utf-8")])
 
     cfg = load_config(args.config)
     if args.sleep is not None:
         cfg.setdefault("request", {})["sleep_between_requests"] = args.sleep
-    eps = cfg["endpoints"] if args.endpoint == "all" else [e for e in cfg["endpoints"] if e["name"] == args.endpoint]
-    if not eps:
-        log.error("Endpoint '%s' ne postoji u %s", args.endpoint, args.config)
+    wanted = [w.strip() for w in args.endpoint.split(",")]
+    eps = cfg["endpoints"] if wanted == ["all"] else [e for e in cfg["endpoints"] if e["name"] in wanted]
+    if wanted != ["all"] and len(eps) != len(set(wanted)):
+        log.error("Nepoznati endpointi: %s", set(wanted) - {e["name"] for e in eps})
         return 1
+
+    api, store = Api(cfg), Store(out_dir, args.hf_repo)
+    failed = []
     for ep in eps:
-        if "TODO" in ep["path"]:
-            log.error("Endpoint '%s' još ima TODO putanju - popunite config/endpoints.yaml.", ep["name"])
-            return 1
-        fetch_endpoint(cfg, ep, out_dir, args.tag, args.max_pages, args.date_from, args.date_to,
-                       args.odata_filter)
-    return 0
+        try:
+            if not fetch_endpoint(api, ep, store, args.odata_filter, args.tag, args.shard_records,
+                                  args.max_pages, args.date_from, args.date_to):
+                failed.append(ep["name"])
+        except Exception as exc:
+            log.error("[%s] GREŠKA: %s", ep["name"], exc)
+            failed.append(ep["name"])
+    if failed:
+        log.error("Nije završeno: %s (pokreni ponovo)", failed)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
