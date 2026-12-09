@@ -1,0 +1,30 @@
+# Podešavanja pipeline-a (faze: features -> graph -> embed -> baselines).
+# Sve vrijednosti imaju podrazumijevanje u src/tenderlens/config.py; ovdje se samo nadjačavaju.
+paths:
+  data_dir: /content/tenderlens_clean_v1            # folder s *_clean.parquet tabelama (NE ide na GitHub)
+  out_dir: /content/tenderlens_clean_v1/features    # izlazi pipeline-a (NE idu na GitHub)
+
+thresholds:
+  extreme_value: 1.0e10        # iznad ovoga: označeno i izuzeto iz treninga (npr. 4.4e12)
+  extreme_estimate: 1.0e10
+  extreme_offers: 1000
+  placeholder_value: 1.0       # iznos/procjena <= 1 KM = placeholder, ne stvarna vrijednost
+  ratio_min: 0.01              # odnos ugovoreno/procijenjeno izvan [min, max] = nevjerodostojan
+  ratio_max: 100.0
+  near_cap_low: 0.9            # "tik ispod praga" = 0.9–1.0 praga direktnog sporazuma
+  cap_quantile: 0.995          # prag se procjenjuje iz podataka (po vrsti ugovora)
+  days_clip_low: -60
+  days_clip_high: 365
+
+text:
+  model: classla/bcms-bertic
+  max_len: 64
+  chunk: 50000
+  batch: 256
+
+baselines:
+  eval_sample: 200000          # 0 = svi postupci
+  train_sample: 30000
+  lof_sample: 50000
+  lof_neighbors: 35
+  seed: 42
