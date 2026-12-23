@@ -5,8 +5,8 @@ paths:
   out_dir: /content/tenderlens_clean_v1/features    # izlazi pipeline-a (NE idu na GitHub)
 
 thresholds:
-  extreme_value: 1.0e10        # iznad ovoga: označeno i izuzeto iz treninga (npr. 4.4e12)
-  extreme_estimate: 1.0e10
+  extreme_value: 1.0e+10        # iznad ovoga: označeno i izuzeto iz treninga (npr. 4.4e12)
+  extreme_estimate: 1.0e+10
   extreme_offers: 1000
   placeholder_value: 1.0       # iznos/procjena <= 1 KM = placeholder, ne stvarna vrijednost
   ratio_min: 0.01              # odnos ugovoreno/procijenjeno izvan [min, max] = nevjerodostojan
