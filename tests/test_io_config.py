@@ -23,3 +23,7 @@ def test_config_override_merges_nested():
     cfg = load_config(None, {"paths": {"out_dir": "/x"}})
     assert cfg["paths"]["out_dir"] == "/x" and cfg["paths"]["data_dir"] == "data/clean"
     assert cfg["thresholds"]["cap_quantile"] == 0.995
+
+def test_repo_yaml_thresholds_are_numbers():
+    cfg = load_config("config/pipeline.yaml")
+    assert all(isinstance(v, (int, float)) for v in cfg["thresholds"].values())
