@@ -5,7 +5,6 @@ Izvezeno iz Colab notebooka bez izmjena logike (putanje /content). Zapis analize
 
 # %%
 
-import os
 from pathlib import Path
 import duckdb
 from huggingface_hub import HfApi, hf_hub_download

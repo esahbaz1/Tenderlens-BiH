@@ -22,14 +22,6 @@ DEFAULTS: dict = {
         "days_clip_low": -60,
         "days_clip_high": 365,
     },
-    "text": {"model": "classla/bcms-bertic", "max_len": 64, "chunk": 50_000, "batch": 256},
-    "baselines": {
-        "eval_sample": 200_000,
-        "train_sample": 30_000,
-        "lof_sample": 50_000,
-        "lof_neighbors": 35,
-        "seed": 42,
-    },
 }
 
 

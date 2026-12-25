@@ -8,7 +8,6 @@ def _uzorak_za_pregled():
     rows = []
     for gname in GROUPS:
         g = SHORT[gname]; D_ = SYN[gname]; nc = D_["n_clean"]; ids = D_["ids_all"][:nc]
-        par = np.rint(np.expm1(D_["M"]["mods"][2][:nc, -3])).astype(int)
         F = SVE[SVE.grupa == g].sample(frac=1, random_state=1).drop_duplicates("naručilac")
         F = F.groupby("glavni_izvor").head(7)
         ok = np.array([i for i in range(nc) if ids[i] not in flagged_ids])

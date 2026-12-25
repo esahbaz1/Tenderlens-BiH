@@ -1,4 +1,4 @@
-# Podešavanja pipeline-a (faze: features -> graph -> embed -> baselines).
+# Podešavanja za tenderlens.pipeline (tabela karakteristika na nivou dodjela).
 # Sve vrijednosti imaju podrazumijevanje u src/tenderlens/config.py; ovdje se samo nadjačavaju.
 paths:
   data_dir: /content/tenderlens_clean_v1            # folder s *_clean.parquet tabelama (NE ide na GitHub)
@@ -15,16 +15,3 @@ thresholds:
   cap_quantile: 0.995          # prag se procjenjuje iz podataka (po vrsti ugovora)
   days_clip_low: -60
   days_clip_high: 365
-
-text:
-  model: classla/bcms-bertic
-  max_len: 64
-  chunk: 50000
-  batch: 256
-
-baselines:
-  eval_sample: 200000          # 0 = svi postupci
-  train_sample: 30000
-  lof_sample: 50000
-  lof_neighbors: 35
-  seed: 42
