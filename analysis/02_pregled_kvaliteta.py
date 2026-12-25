@@ -4,7 +4,6 @@ Izvezeno iz Colab notebooka bez izmjena logike (putanje /content). Zapis analize
 """
 
 # %%
-import duckdb
 import pandas as pd
 
 FEATURE_FILE = "/content/tenderlens_clean_v1/procedure_features_v2.parquet"
@@ -570,7 +569,6 @@ print("\nIzvještaj sačuvan:", output)
 
 # %%
 import pandas as pd
-import numpy as np
 
 DATA_DIR = Path("/content/tenderlens_clean_v1")
 FEATURE_FILE = DATA_DIR / "procedure_model_features_v1.parquet"

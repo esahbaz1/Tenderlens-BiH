@@ -2,7 +2,7 @@
 RUN_ZALBE = True   # False = preskoči
 if RUN_ZALBE:
   try:
-      from sklearn.metrics import roc_auc_score, average_precision_score
+      from sklearn.metrics import roc_auc_score
       def _flag(path, col):
           t = pd.read_parquet(DATA_DIR / path, columns=["ProcedureId", col])
           return t.assign(h=t[col].astype(str).str.lower().eq("true")).groupby("ProcedureId").h.max()

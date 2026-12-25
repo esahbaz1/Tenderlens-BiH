@@ -9,7 +9,9 @@ data/*
 # Notebooki i dokumentacija - ne idu na GitHub
 *.ipynb
 notebooks/
-docs/
+docs/*
+!docs/index.html
+!docs/.nojekyll
 
 # Python
 __pycache__/

@@ -6,7 +6,6 @@ Izvezeno iz Colab notebooka bez izmjena logike (putanje /content). Zapis analize
 # %%
 from pathlib import Path
 import pandas as pd
-import duckdb
 from datetime import datetime
 
 DATA_DIR = Path("/content/tenderlens_clean_v1")

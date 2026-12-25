@@ -109,4 +109,3 @@ APP = {"meta": {"izvor": "izvezeno iz notebooka (ansambl, stratificirani dobavlj
        "top": json.loads(T_[cols_].to_json(orient="records", force_ascii=False))}
 save_json(APP, "app_data.json")
 print("Redova u top listi:", len(T_), "| izvori:", T_.glavni_izvor.value_counts().to_dict())
-print("Otvori TenderLens_app.html u pregledniku i pritisni 'Učitaj podatke' > app_data.json")

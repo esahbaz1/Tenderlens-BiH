@@ -8,12 +8,14 @@ za projekat (Metode i primjene vještačke inteligencije).
 
 ## Struktura
 ```
-config/endpoints.yaml    konfiguracija API-ja
+analysis/                audit, oporavak zapisa, kvalitet podataka (izvoz iz Colaba)
+config/                  konfiguracija API-ja i pipeline-a
 src/tenderlens/          api_explorer, fetch_data (preuzimanje), clean (čišćenje), features
 src/tenderlens/research/ modeliranje: model_table, models, run, stages/
 tests/                   PYTHONPATH=src pytest -q
 ```
-Podaci se čuvaju na Google Driveu, ne u repozitoriju.
+Podaci (34 tabele, oko 13,2 miliona zapisa) čuvaju se na Google Driveu i privatnom Hugging Face
+repozitoriju `IPMIS/tenderlens_bih`, ne u ovom repozitoriju.
 
 ## Brzi start
 ```bash
@@ -68,6 +70,18 @@ Ručni pregled: `s90` pravi `pregled_slijepi.csv`. Nakon ocjenjivanja sačuvati 
 `pregled_ocijenjen.csv` u `--out-dir` i pokrenuti `--only s91`.
 
 Ranija analiza podataka (audit, oporavak preko API-ja, kvalitet, izvještaj) je u `analysis/`.
+
+Faze iz `stages/` izvršavaju se redom u zajedničkom prostoru imena (kao ćelije notebooka), pa se
+kasnije faze oslanjaju na varijable ranijih.
+
+## Web aplikacija
+
+`docs/index.html` je pregled rezultata (jedan HTML fajl, radi i bez interneta). Sadrži zbirne metrike, 2D mapu i 168
+izdvojenih postupaka s razlogom (javni podaci, bez naziva dobavljača). Izdvojen postupak nije dokaz nepravilnosti.
+
+## Tim
+Zehra Buza, Edna Džinić, Elma Nekić, Emina Šahbaz. Metode i primjene vještačke inteligencije,
+Elektrotehnički fakultet, Univerzitet u Sarajevu.
 
 Sistem izdvaja neuobičajene obrasce i ne utvrđuje korupciju niti nezakonitost.
 Nalazi i ograničenja: [REZULTATI.md](REZULTATI.md).
